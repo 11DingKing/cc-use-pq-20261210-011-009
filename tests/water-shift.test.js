@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { test } from 'node:test';
 import { freshDay, record } from '../dispatch/shift.js';
 import { totals, verifyAmounts } from '../dispatch/quantities.js';
+import { auditRange, auditDetail } from '../dispatch/audit.js';
 import { deskSnapshot, evidenceCsv, historyPage, vehicleSnapshot } from '../dispatch/readout.js';
 import { settlement } from '../dispatch/settlement.js';
 import { register } from '../dispatch/register.js';
@@ -217,4 +218,144 @@ test('守恒校验会揭示独立修改井水而未记录任何交收', () => {
   const plan = book();
   plan.trips.T0001.liters = 1400;
   assert.throws(() => verifyAmounts(plan), { code:'stock' });
+});
+
+test('时段核查只把已回井且有回执的趟次办结，在途和缺回执记为待核', () => {
+  let day = book(freshDay(), { vehicle:'V1', plot:'N1', liters:200 });
+  day = act(day,'draw',{ at:3 });
+  day = act(day,'deliver',{ at:45, actual:160 });
+  day = record(day, { revision:3, action:'reserve', plot:'N3', vehicle:'V2', slot:60, liters:200, note:'第二趟' }).day;
+  day = record(day, { revision:4, action:'draw', id:'T0002', at:63, note:'装水' }).day;
+  const openRange = auditRange(day, { from:0, to:50 });
+  assert.equal(openRange.summary.concluded, 0);
+  assert.equal(openRange.summary.pending, 1);
+  assert.equal(openRange.summary.drawn, 200);
+  assert.equal(openRange.summary.delivered, 160);
+  assert.equal(openRange.summary.lost, 0);
+  assert.equal(openRange.summary.pendingCargo, 40);
+  const first = openRange.trips.find(row => row.id === 'T0001');
+  assert.equal(first.state, 'pending');
+  assert.equal(first.reason, 'return');
+  assert.equal(first.loss, null);
+  assert.equal(first.cargo, 40);
+  assert.equal(first.delivered, 160);
+  const wide = auditRange(day, { from:0, to:90 });
+  const second = wide.trips.find(row => row.id === 'T0002');
+  assert.equal(second.reason, 'delivery');
+  assert.equal(second.cargo, 200);
+  assert.equal(wide.trips[0].id, 'T0001');
+  assert.ok(wide.trips.every(row => row.state === 'pending'));
+  const settled = act(day,'settle',{ at:75, back:35 });
+  const later = auditRange(settled, { from:0, to:90 });
+  assert.deepEqual(later.summary, { concluded:1, pending:1, drawn:400, delivered:160,
+    returned:35, lost:5, pendingCargo:200 });
+  assert.equal(later.trips[0].id, 'T0002');
+  assert.equal(later.trips[1].id, 'T0001');
+  const narrow = auditRange(settled, { from:40, to:50 });
+  assert.equal(narrow.trips.length, 1);
+  assert.equal(narrow.trips[0].id, 'T0001');
+  assert.equal(narrow.trips[0].state, 'pending');
+  assert.deepEqual(narrow.summary, { concluded:0, pending:1, drawn:0, delivered:160,
+    returned:0, lost:0, pendingCargo:40 });
+  const after = auditRange(settled, { from:76, to:90 });
+  assert.deepEqual(after.trips.map(row => [row.id, row.state, row.cargo]), [['T0002', 'pending', 200]]);
+  assert.equal(after.summary.drawn, 0);
+  assert.throws(() => auditRange(settled, { from:40, to:30 }), { code:'range' });
+  assert.throws(() => auditRange(settled, { from:-1, to:30 }), { code:'number' });
+});
+
+test('异议核定保留原取水实送回井数，指出改动段和受影响时段', () => {
+  let day = book(freshDay(), { vehicle:'V1', plot:'N1', liters:200 });
+  day = act(day,'draw',{ at:3 });
+  day = act(day,'deliver',{ at:45, actual:160 });
+  day = act(day,'settle',{ at:75, back:35 });
+  assert.throws(() => record(day, { revision:4, action:'object', id:'T0001', at:80,
+    segment:'deliver', toAt:90, note:'晚于回井' }), { code:'attribution' });
+  assert.throws(() => record(day, { revision:4, action:'object', id:'T0001', at:80,
+    segment:'draw', toAt:50, note:'晚于实送' }), { code:'attribution' });
+  assert.throws(() => record(day, { revision:4, action:'object', id:'T0001', at:80,
+    segment:'weigh', toAt:50, note:'无此段' }), { code:'segment' });
+  const raised = record(day, { revision:4, action:'object', id:'T0001', at:80,
+    segment:'deliver', toAt:58, note:'回执盖章晚于此' });
+  day = raised.day;
+  assert.equal(raised.receipt.objection.id, 'O0001');
+  assert.equal(raised.receipt.objection.status, 'open');
+  assert.equal(raised.receipt.event.amount, null);
+  const pendingView = auditDetail(day, { id:'T0001', from:0, to:90 });
+  assert.equal(pendingView.open.length, 1);
+  assert.equal(pendingView.segments.find(row => row.action === 'deliver').changed, false);
+  assert.throws(() => record(day, { revision:5, action:'object', id:'T0001', at:81,
+    segment:'deliver', toAt:60, note:'重复' }), { code:'objection' });
+  assert.throws(() => record(day, { revision:5, action:'confirm', id:'T0001', at:82,
+    objection:'O0500', note:'不存在' }), { code:'objection' });
+  const confirmed = record(day, { revision:5, action:'confirm', id:'T0001', at:82,
+    objection:'O0001', note:'回执时间核实' });
+  day = confirmed.day;
+  const view = auditDetail(day, { id:'T0001', from:0, to:90 });
+  assert.equal(view.drawn, 200);
+  assert.equal(view.delivered, 160);
+  assert.equal(view.returned, 35);
+  assert.equal(view.loss, 5);
+  const deliver = view.segments.find(row => row.action === 'deliver');
+  assert.deepEqual({ original:deliver.originalAt, at:deliver.at, changed:deliver.changed },
+    { original:45, at:58, changed:true });
+  assert.equal(view.changes.length, 1);
+  assert.equal(view.changes[0].segment, 'deliver');
+  assert.deepEqual(view.changes[0].bands, []);
+  const shifted = auditDetail(day, { id:'T0001', from:30, to:60 });
+  assert.deepEqual(shifted.changes[0].bands, []);
+  const csv = evidenceCsv(day, { version: day.revision, trip:'T0001' });
+  assert.match(csv, /异议登记/);
+  assert.match(csv, /异议核定/);
+  assert.match(csv, /回执时间核实/);
+});
+
+test('异议核定只改实际归属，可回看核定前的版本', () => {
+  let day = book(freshDay(), { vehicle:'V1', plot:'N1', liters:200 });
+  day = act(day,'draw',{ at:3 });
+  day = act(day,'deliver',{ at:45, actual:160 });
+  day = act(day,'settle',{ at:75, back:35 });
+  day = record(day, { revision:4, action:'object', id:'T0001', at:80,
+    segment:'settle', toAt:100, note:'回井清点延后' }).day;
+  day = record(day, { revision:5, action:'confirm', id:'T0001', at:82,
+    objection:'O0001', note:'清点属实' }).day;
+  const before = auditRange(day, { from:60, to:90, version:4 });
+  const after = auditRange(day, { from:60, to:90, version:6 });
+  assert.equal(before.trips[0].returned, 35);
+  assert.equal(before.trips[0].state, 'concluded');
+  assert.equal(after.trips[0].returned, null);
+  assert.equal(after.trips[0].state, 'pending');
+  assert.equal(after.summary.lost, 0);
+  assert.throws(() => auditRange(day, { from:0, to:90, version:9 }), { code:'number' });
+  const view = auditDetail(day, { id:'T0001', from:60, to:90, version:6 });
+  assert.deepEqual(view.changes[0].bands,
+    [{ from:60, to:90, before:'concluded', beforeReason:'return',
+      after:'pending', afterReason:'return', loss:null }]);
+  assert.equal(view.changes[0].moved, true);
+  assert.equal(view.returned, 35);
+  assert.equal(view.loss, 5);
+  assert.equal(view.effective.settle, 100);
+  assert.equal(view.original.settle, 75);
+});
+
+test('按证据版本核查只承认当时已经发生的段，之后办理不改旧结论', () => {
+  let day = book(freshDay(), { vehicle:'V1', plot:'N1', liters:200 });
+  day = act(day,'draw',{ at:3 });
+  const drawnVersion = day.revision;
+  day = act(day,'deliver',{ at:45, actual:160 });
+  day = act(day,'settle',{ at:75, back:35 });
+  const atDraw = auditRange(day, { from:0, to:90, version:drawnVersion });
+  assert.equal(atDraw.trips[0].state, 'pending');
+  assert.equal(atDraw.trips[0].reason, 'delivery');
+  assert.equal(atDraw.trips[0].delivered, null);
+  assert.equal(atDraw.trips[0].returned, null);
+  const atDeliver = auditRange(day, { from:0, to:90, version:drawnVersion + 1 });
+  assert.equal(atDeliver.trips[0].delivered, 160);
+  assert.equal(atDeliver.trips[0].returned, null);
+  assert.equal(atDeliver.summary.concluded, 0);
+  const detail = auditDetail(day, { id:'T0001', from:0, to:90, version:drawnVersion });
+  assert.deepEqual(detail.segments.map(row => row.action), ['draw']);
+  assert.deepEqual(detail.evidence.map(row => row.action), ['draw']);
+  assert.equal(day.trips.T0001.drawnRevision, drawnVersion);
+  assert.equal(day.trips.T0001.settledRevision, day.revision);
 });

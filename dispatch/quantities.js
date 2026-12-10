@@ -7,6 +7,7 @@ export const phaseNames = {
 };
 export const actionNames = {
   reserve: '预约补水', cancel: '撤回预约', draw: '井口取水', deliver: '地块实送', settle: '车辆回井',
+  object: '异议登记', confirm: '异议核定',
 };
 
 export function totals(day) {

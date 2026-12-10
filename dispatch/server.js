@@ -7,7 +7,7 @@ import { ensure, Refusal } from './input.js';
 import { register } from './register.js';
 
 const assets = /^\/static\/[a-zA-Z0-9_-]+\.js$/;
-const entry = /^\/(?:mobile\/[A-Z][0-9]|map|history|settlement)?$/;
+const entry = /^\/(?:mobile\/[A-Z][0-9]|map|history|audit|settlement)?$/;
 
 function reply(res, status, content, headers = {}) {
   const type = headers['Content-Type'] ?? 'application/json; charset=utf-8';
@@ -58,6 +58,31 @@ function query(store, req, res, path, params) {
   const trip = params.get('trip');
   if (path === '/api/settlement') return reply(res, 200, store.settlement(trip));
   if (path === '/api/map') return reply(res, 200, store.routes(trip));
+  if (path === '/api/audit') {
+    const body = store.audit({ from: params.has('from') ? opt(params, 'from') : undefined,
+      to: params.has('to') ? opt(params, 'to') : undefined,
+      version: params.has('version') ? opt(params, 'version') : undefined });
+    const tag = '"audit-' + body.revision + '-' + body.from + '-' + body.to + '"';
+    if (req.headers['if-none-match'] === tag) {
+      res.writeHead(304, { ETag: tag, 'Cache-Control': 'no-store' });
+      res.end();
+      return;
+    }
+    return reply(res, 200, body, { ETag: tag });
+  }
+  if (path === '/api/audit/trip') {
+    const body = store.auditTrip({ id: params.get('id'),
+      from: params.has('from') ? opt(params, 'from') : undefined,
+      to: params.has('to') ? opt(params, 'to') : undefined,
+      version: params.has('version') ? opt(params, 'version') : undefined });
+    const tag = '"audit-' + body.id + '-' + body.revision + '-' + body.from + '-' + body.to + '"';
+    if (req.headers['if-none-match'] === tag) {
+      res.writeHead(304, { ETag: tag, 'Cache-Control': 'no-store' });
+      res.end();
+      return;
+    }
+    return reply(res, 200, body, { ETag: tag });
+  }
   const version = opt(params, 'version');
   if (path === '/api/history') {
     return reply(res, 200, store.history({ trip, version, cursor: opt(params, 'cursor', 0), take: opt(params, 'take', 20) }));

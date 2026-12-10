@@ -1,10 +1,11 @@
 import { areas, fleet, points, station } from '../watershed/terrain.js';
 import { authorizeReservation } from './candidates.js';
+import { confirmObjection, raiseObjection } from './audit.js';
 import { actionNames, continuing, verifyAmounts } from './quantities.js';
 import { ensure, integer, note, revision } from './input.js';
 
 export function freshDay() {
-  return { revision: 0, now: 0, stock: station.water, next: 1, trips: {}, events: [] };
+  return { revision: 0, now: 0, stock: station.water, next: 1, nextObjection: 1, trips: {}, events: [] };
 }
 
 function runState(trip, needed) {
@@ -63,6 +64,7 @@ const commands = {
   settle(day, raw, trip) {
     runState(trip, 'delivered');
     const at = atTime(day, raw);
+    trip.settledAt = at;
     ensure(at >= trip.deliveredAt + trip.route.back.minutes, 'early', '预计尚未返回井口', 409,
       { earliest: trip.deliveredAt + trip.route.back.minutes });
     const back = integer(raw.back, '回井水量', 0, trip.cargo);
@@ -72,6 +74,16 @@ const commands = {
     trip.cargo = 0;
     day.stock += back;
     return { trip, amount: back };
+  },
+  object(day, raw, trip) {
+    atTime(day, raw);
+    const objection = raiseObjection(trip, raw, day);
+    return { trip, amount: null, objection };
+  },
+  confirm(day, raw, trip) {
+    atTime(day, raw);
+    const objection = confirmObjection(trip, raw, day);
+    return { trip, amount: null, objection };
   },
 };
 
@@ -83,10 +95,14 @@ export function record(input, raw) {
   ensure(raw.action === 'reserve' || trip, 'trip', '找不到该趟补水任务', 404);
 
   const day = structuredClone(input);
-  const { trip: changed, amount } = commands[raw.action](day, raw, trip ? day.trips[trip.id] : undefined);
+  const outcome = commands[raw.action](day, raw, trip ? day.trips[trip.id] : undefined);
+  const { trip: changed, amount, objection } = outcome;
   day.revision++;
   day.now = raw.action === 'reserve' ? day.now : raw.at;
   changed.at = day.now;
+  if (raw.action === 'draw') changed.drawnRevision = day.revision;
+  if (raw.action === 'deliver') changed.deliveredRevision = day.revision;
+  if (raw.action === 'settle') changed.settledRevision = day.revision;
   const report = verifyAmounts(day);
   const entry = {
     seq: day.revision, trip: changed.id, action: raw.action, label: actionNames[raw.action], at: day.now,
@@ -96,5 +112,6 @@ export function record(input, raw) {
   };
   day.events.push(entry);
   return { day, receipt: { revision: day.revision, id: changed.id,
-    plot: areas[changed.plot].id, status: changed.status, event: entry } };
+    plot: areas[changed.plot].id, status: changed.status, event: entry,
+    ...(objection ? { objection } : {}) } };
 }

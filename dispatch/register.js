@@ -3,6 +3,7 @@ import { allocation } from './candidates.js';
 import { settlement } from './settlement.js';
 import { freshDay, record } from './shift.js';
 import { key, ensure } from './input.js';
+import { auditDetail, auditRange } from './audit.js';
 import { deskSnapshot, evidenceCsv, historyPage, mapSnapshot, vehicleSnapshot } from './readout.js';
 
 function canonical(value) {
@@ -54,6 +55,8 @@ export function register(filename) {
     settlement: (id) => settlement(current(), id),
     routes: (id) => mapSnapshot(current(), id),
     allocation: (from) => allocation(current(), from),
+    audit: (params) => auditRange(current(), params),
+    auditTrip: (params) => auditDetail(current(), params),
     history(params) {
       const day = current();
       return historyPage(day, { ...params, version: params.version ?? day.revision });

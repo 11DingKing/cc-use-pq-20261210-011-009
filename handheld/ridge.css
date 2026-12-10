@@ -41,3 +41,12 @@ canvas { display: block; width: 100%; height: auto; border: 1px solid #cbd3bd; }
 details { padding: .35rem 0; }
 summary { color: #355b43; cursor: pointer; font-weight: 620; }
 table { margin-top: .45rem; }
+.linkish { background: none; border: 0; color: #24563d; padding: 0; text-decoration: underline; text-underline-offset: .22em; }
+.linkish[aria-pressed=true] { font-weight: 800; }
+.tag { display: inline-block; padding: .08rem .42rem; border-radius: .3rem; background: #e5eadb; }
+.tag.pending { background: #fff0d6; color: #6f4315; }
+.tag.concluded { background: #dceadd; }
+form.compact { display: grid; gap: .4rem; margin-top: .4rem; }
+form.compact .actions { margin: 0; }
+@media (max-width: 430px) { main { padding-block: 1rem; } .box { padding: .7rem; } td,th { padding: .38rem .42rem; } }
+.notice { padding: .65rem; background: #fff6e4; border-left: .23rem solid #b17a24; color: #5d3d13; }

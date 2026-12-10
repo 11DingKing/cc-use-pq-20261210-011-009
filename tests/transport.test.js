@@ -120,7 +120,8 @@ test('内容哈希的缓存边界与拆分入口和路线图文件相符', async
   const map = split.files.find(part => part.source.includes('handheld/slope-map.js'));
   const art = split.files.find(part => part.source.includes('handheld/map-paint.js'));
   const history = split.files.find(part => part.source.includes('handheld/history-view.js'));
-  assert.ok(compact.source.includes('handheld/mobile-shift.js'));
+  const mobile = split.files.find(part => part.source.includes('handheld/mobile-shift.js'));
+  assert.ok(compact.dynamic.includes(mobile.href));
   assert.ok(!compact.imports.includes(history.href));
   assert.ok(!compact.imports.includes(art.href));
   assert.ok(finite(compact.brotli) && compact.brotli < compact.bytes);
@@ -187,4 +188,45 @@ test('路线与确认使用同一个快照，选择其他趟时不能看到同�
   assert.equal(evidence.events[0].vehicle,'窄道轻车');
   assert.equal(evidence.events[0].trip,'T0001');
   assert.equal(evidence.next,null);
+}));
+
+test('时段核查接口支持整班与短时段、ETag 与异议办理', () => withApp(async ({ get,post }) => {
+  await post('booking-first',booking);
+  const empty = await (await get('/api/audit?from=0&to=90')).json();
+  assert.deepEqual(empty.trips,[]);
+  assert.equal(empty.summary.pending,0);
+  await post('draw-first',{ action:'draw',revision:1,id:'T0001',at:3,note:'井口取水' });
+  const pending = await (await get('/api/audit?from=0&to=90')).json();
+  assert.equal(pending.summary.pending,1);
+  assert.equal(pending.summary.concluded,0);
+  assert.equal(pending.trips[0].id,'T0001');
+  assert.equal(pending.trips[0].reason,'delivery');
+  assert.equal(pending.trips[0].loss,null);
+  const etag = '"audit-2-0-90"';
+  const cached = await get('/api/audit?from=0&to=90',{ headers:{ 'If-None-Match':etag } });
+  assert.equal(cached.status,304);
+  assert.equal(await cached.text(),'');
+  const wrong = await get('/api/audit?from=90&to=10');
+  assert.equal(wrong.status,422);
+  const absent = await get('/api/audit/trip?id=T0900');
+  assert.equal(absent.status,404);
+  await post('object-first',{ action:'object',revision:2,id:'T0001',at:40,
+    segment:'draw',toAt:8,note:'取水回执晚' });
+  const detail = await (await get('/api/audit/trip?id=T0001&from=0&to=50')).json();
+  assert.equal(detail.open.length,1);
+  assert.equal(detail.open[0].id,'O0001');
+  assert.equal(detail.segments[0].changed,false);
+  assert.equal(detail.evidence.at(-1).action,'object');
+  assert.equal(detail.evidence.at(-1).amount,null);
+  const list = await (await get('/api/audit?from=0&to=50')).json();
+  assert.equal(list.trips[0].open,1);
+  await post('confirm-first',{ action:'confirm',revision:3,id:'T0001',at:45,
+    objection:'O0001',note:'回执核实' });
+  const settled = await (await get('/api/audit?from=0&to=50')).json();
+  assert.equal(settled.trips[0].open,0);
+  assert.equal(settled.trips[0].changed,true);
+  const changed = await (await get('/api/audit/trip?id=T0001&from=0&to=50')).json();
+  assert.equal(changed.segments[0].at,8);
+  assert.equal(changed.segments[0].originalAt,3);
+  assert.equal(changed.changes.length,1);
 }));

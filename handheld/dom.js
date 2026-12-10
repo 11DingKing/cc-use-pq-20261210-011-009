@@ -11,6 +11,7 @@ export const box = (...items) => h('section', { class: 'box' }, items);
 export const text = (value, kind = 'minor') => h('p', { class: kind }, value);
 export const button = (value, type = 'button') => h('button', { type }, value);
 export const status = (value, error) => h('p', { class: error ? 'error' : 'feedback', role: error ? 'alert' : 'status' }, value);
+export const notice = value => h('p', { class: 'notice', role: 'status' }, value);
 export function field(label, input) {
   return h('label', {}, h('span', {}, label), input);
 }
