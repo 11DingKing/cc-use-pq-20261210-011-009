@@ -1,0 +1,14 @@
+{
+  "name": "ridge-water-dispatch",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "engines": {"node": "22.23.4"},
+  "scripts": {
+    "start": "node dispatch/server.js",
+    "build": "node measure/build.js",
+    "test": "node --test tests/*.test.js",
+    "acceptance": "node measure/compare.js"
+  },
+  "dependencies": {"playwright-core": "1.56.0", "rollup": "3.29.5"}
+}
